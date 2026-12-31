@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>テープの端</title>
+<meta name="description" content="テープの端を探すだけ。">
+<meta property="og:title" content="テープの端"><meta property="og:image" content="https://kazaiforhuman-creator.github.io/himatsubushi/tape/card.jpg"><meta name="twitter:card" content="summary">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23235a4e'/%3E%3Ccircle cx='32' cy='30' r='17' fill='none' stroke='%23e9b44c' stroke-width='11'/%3E%3Cpath d='M43 43l12 12-9 1z' fill='%23f6d98b'/%3E%3C/svg%3E">
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#235a4e;color:#fff8e6;font-family:"Hiragino Kaku Gothic ProN","Yu Gothic UI",Meiryo,sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+canvas:focus-visible{outline:3px solid #fff8e6;outline-offset:-6px}
+#msg{position:fixed;left:16px;right:16px;top:max(9vh,56px);text-align:center;font-weight:800;font-size:clamp(22px,6.4vw,40px);line-height:1.35;pointer-events:none;margin:0}
+#snd{position:fixed;right:12px;top:12px;min-height:44px;padding:0 14px;background:none;border:0;color:#fff8e6;font:inherit;font-size:14px;cursor:pointer}
+#end{position:fixed;left:0;right:0;bottom:0;padding:22px 20px max(24px,env(safe-area-inset-bottom));background:#fff8e6;color:#1d2f2a;text-align:center;transform:translateY(105%);visibility:hidden;transition:transform .35s cubic-bezier(.2,.9,.3,1),visibility .35s}
+#end.on{transform:none;visibility:visible}
+#end p{margin:0 0 16px;font-size:17px;line-height:1.6}
+#end button{min-height:50px;padding:0 24px;margin:4px;border-radius:8px;border:2px solid #1d2f2a;font:inherit;font-weight:700;font-size:16px;cursor:pointer;background:none;color:#1d2f2a}
+#end #again{background:#1d2f2a;color:#fff8e6}
+button:focus-visible{outline:3px solid #c8452f;outline-offset:2px}
+</style></head><body>
+<canvas id="c" tabindex="0" aria-label="テープ。上下になぞるか、上下の矢印キーで回す"></canvas>
+<p id="msg" aria-live="polite"></p><button id="snd" aria-pressed="true">音 あり</button>
+<div id="end"><p id="res"></p><button id="again">もう一回</button><button id="share">結果をポスト</button></div>
+<script>
+const $=i=>document.getElementById(i),c=$('c'),g=c.getContext('2d'),TAU=Math.PI*2;
+const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const wrap=a=>((a+Math.PI)%TAU+TAU)%TAU-Math.PI,rnd=(a,b)=>a+Math.random()*(b-a);
+let W,H,R,RX,TW,X0,CY,rot=0,vel=0,state='seek',edge,marks,lift=0,pull=0,shake=0,t0=0,secs=0,tries=0,kind=0,fallen=null,drag=null,sound=true,ac,debt=0,last=0,base=0;const SPEED=.22,HOLD=45; // 引く速さの目安(px/ms)と、裂けるまでの余裕(px)
+const ENDS=[
+ {m:'斜めに裂けた',s:'見つけた瞬間、斜めに裂けた。'},
+ {m:'糸になった',s:'引いたら、糸みたいに細くなって切れた。'},
+ {m:'指にくっついて丸まった',s:'急いだら、指にくっついて丸まった。'},
+ {m:'きれいに取れた',s:'きれいに取れた。'}];
+function size(){const d=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;c.width=W*d;c.height=H*d;g.setTransform(d,0,0,d,0,0);
+ R=Math.min(H*.23,W*.42,230);RX=R*.3;TW=Math.min(W*.5,R*1.25);X0=(W-TW)/2-RX*.1;CY=H*.45}
+function fresh(){edge={a:rot+rnd(1.6,4.7),s:tries?rnd(.25,.5)*(Math.random()<.5?-1:1):rnd(-.05,.05)};
+ marks=[...Array(7)].map(()=>({a:rnd(0,TAU),u:rnd(0,.5),w:rnd(.25,.5),s:rnd(-.5,.5),o:rnd(.05,.14)}));
+ state='seek';lift=pull=vel=debt=base=0;fallen=null;kind=tries<3?tries:Math.floor(Math.random()*3);t0=0;$('end').classList.remove('on');$('msg').textContent=tries?'また、どこかへ行った':'端を探してください'}
+function noise(len,vol,hz){if(!sound||!ac)return;const n=ac.sampleRate*len|0,b=ac.createBuffer(1,n,ac.sampleRate),d=b.getChannelData(0);
+ for(let i=0;i<n;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/n,2);const s=ac.createBufferSource(),f=ac.createBiquadFilter(),v=ac.createGain();
+ s.buffer=b;f.type='bandpass';f.frequency.value=hz;f.Q.value=.8;v.gain.value=vol;s.connect(f).connect(v).connect(ac.destination);s.start()}
+const buzz=p=>{try{navigator.vibrate&&navigator.vibrate(p)}catch(e){}};
+function turn(d){if(state!=='seek')return;if(!t0)t0=performance.now();
+ // 1回の動きが大きくても端を飛び越えないように刻む
+ const n=Math.ceil(Math.abs(d)/.2)||1;for(let i=0;i<n&&state==='seek';i++){const b=wrap(edge.a-rot);
+  for(const m of marks){const p=wrap(m.a-rot),q=wrap(m.a-rot-d/n);if(p*q<0&&Math.abs(p-q)<1&&m.u<.5&&m.u+m.w>.5)noise(.03,.05,900)}
+  rot+=d/n;const e=wrap(edge.a-rot);
+  if(b*e<0&&Math.abs(b-e)<1){lift++;vel=0;noise(.06,.8,3200);buzz(18);
+   $('msg').textContent=lift<2?'……ん？':'そこ。カリカリして';
+   if(lift>=4){state='pull';secs=(performance.now()-t0)/1000;rot=edge.a-.12;$('msg').textContent='めくれた。ゆっくり下に引いて';buzz([20,30,20])}}
+  else if(Math.abs(e)>1.7&&lift){lift=0;$('msg').textContent='見失った'}}}
+const LEN=()=>Math.min(H*.36,300);
+function tug(px){if(state!=='pull')return;const o=pull;pull=Math.max(pull,Math.min(px,LEN()));debt+=pull-o;
+ if(debt>=HOLD){debt=HOLD;return finish(kind)}
+ $('msg').textContent=debt>HOLD*.5?'裂ける、裂ける':'めくれた。ゆっくり下に引いて';if((pull/14|0)!==(o/14|0))noise(.05,.22,1500);
+ if(pull>=LEN())finish(3)}
+function finish(k){const ok=k===3;kind=k;state='done';tries++;shake=calm||ok?0:1;noise(ok?.12:.4,ok?.4:.9,ok?1200:2400);buzz(ok?[15,60,15]:90);fallen={y:0,v:-3,r:0,t:0};const e=ENDS[kind];$('msg').textContent=e.m;
+ $('res').textContent=(ok?'クリア。':'')+'端を見つけるまで '+secs.toFixed(1)+'秒。'+e.s;setTimeout(()=>$('end').classList.add('on'),1100)}
+c.onpointerdown=e=>{ac||=new (window.AudioContext||webkitAudioContext)();ac.resume();c.setPointerCapture(e.pointerId);drag={y:e.clientY,s:e.clientY};vel=0};
+c.onpointermove=e=>{if(!drag)return;const d=e.clientY-drag.y;drag.y=e.clientY;if(state==='seek'){vel=-d/R;turn(vel);if(state!=='seek')drag.s=e.clientY}else tug(base+e.clientY-drag.s)};
+c.onpointerup=c.onpointercancel=()=>{drag=null;base=pull};
+c.onkeydown=e=>{const k={ArrowUp:1,ArrowDown:-1}[e.key];if(!k)return;e.preventDefault();ac||=new (window.AudioContext||webkitAudioContext)();state==='pull'?k<0&&tug(pull+24):turn(k*.09)};
+$('snd').onclick=()=>{sound=!sound;$('snd').textContent=sound?'音 あり':'音 なし';$('snd').setAttribute('aria-pressed',sound)};
+$('again').onclick=()=>{fresh();c.focus({preventScroll:true})};
+$('share').onclick=()=>{const u=new URL('https://twitter.com/intent/tweet');u.searchParams.set('text','テープの端を探して '+secs.toFixed(1)+'秒。\n'+ENDS[(kind)].s);if(location.protocol==='https:')u.searchParams.set('url',location.origin+location.pathname);open(u,'_blank','noopener')};
+const P=(u,f)=>[X0+u*TW-RX*Math.cos(f),CY+R*Math.sin(f)];
+function strip(k,len){ // 手元(下)は幅いっぱい、ロール側ほど細い
+ const y=CY-R*.12,x=X0-RX,n=24;g.beginPath();
+ const z=debt/HOLD,wd=s=>k===0?1-s*z*.98:k===1?1-s*z*.97:1;
+ for(let i=0;i<=n;i++){const s=i/n,yy=y+len-i/n*len,l=k===1?(1-wd(s))/2:0;g[i?'lineTo':'moveTo'](x+TW*l,yy)}
+ for(let i=n;i>=0;i--){const s=i/n,yy=y+len-i/n*len,w=wd(s),l=k===1?(1-w)/2:0;g.lineTo(x+TW*(l+w)+(i%2?2:-2)*(k<2&&i&&z>.15?1:0),yy)}
+ g.closePath();g.fillStyle='rgba(248,216,132,.86)';g.fill();g.strokeStyle='rgba(255,248,220,.9)';g.lineWidth=1.5;g.stroke()}
+function draw(){const now=performance.now();if(state==='pull')debt=Math.max(0,debt-SPEED*(now-last));last=now;g.save();if(shake>.02){g.translate(rnd(-14,14)*shake,rnd(-14,14)*shake);shake*=.9}
+ g.fillStyle='#235a4e';g.fillRect(-20,-20,W+40,H+40);g.strokeStyle='rgba(255,248,230,.1)';g.lineWidth=1;g.beginPath();
+ for(let x=W/2%40;x<W;x+=40){g.moveTo(x,0);g.lineTo(x,H)}for(let y=CY%40;y<H;y+=40){g.moveTo(0,y);g.lineTo(W,y)}g.stroke();
+ g.fillStyle='rgba(0,0,0,.22)';g.beginPath();g.ellipse(W/2,CY+R*1.04,TW*.72,R*.13,0,0,TAU);g.fill();
+ const N=80;for(let i=0;i<N;i++){const a=-Math.PI/2+Math.PI*i/N,b=a+Math.PI/N+.012,k=.5+.5*Math.cos(a+.35),h=Math.exp(-Math.pow((a+.55)/.13,2))*60;
+  g.fillStyle=`rgb(${120+112*k+h|0},${74+104*k+h|0},${22+52*k+h|0})`;g.beginPath();g.moveTo(...P(0,a));g.lineTo(...P(1,a));g.lineTo(...P(1,b));g.lineTo(...P(0,b));g.fill()}
+ const line=(a,s,u0,u1)=>{g.beginPath();let on=false;for(let i=0;i<=16;i++){const u=u0+(u1-u0)*i/16,f=wrap(a+s*(u-.5)-rot);if(Math.abs(f)<1.5){g[on?'lineTo':'moveTo'](...P(u,f));on=true}else on=false}g.stroke()};
+ g.lineWidth=1.5;for(const m of marks){g.strokeStyle=`rgba(255,244,205,${m.o})`;line(m.a,m.s,m.u,m.u+m.w)}
+ if(state!=='done'){const wait=t0&&state==='seek'?(performance.now()-t0)/1000:0;g.strokeStyle=`rgba(80,40,5,${Math.min(.5,.17+Math.max(0,wait-6)*.02+lift*.08)})`;g.lineWidth=1.5+lift*.3;line(edge.a,edge.s,0,1);
+  if(lift>1){g.fillStyle='rgba(255,240,190,.75)';g.beginPath();let ok=true;for(const [o,d] of[[0,0],[1,0],[1,1],[0,1]]){const f=wrap(edge.a+edge.s*(o-.5)-rot);if(Math.abs(f)>1.45)ok=false;const p=P(o,f);g.lineTo(p[0],p[1]+d*lift*2.6*(o?.7:1))}if(ok)g.fill()}}
+ // 右の面と芯
+ const ex=X0+TW;const el=(r,f)=>{g.fillStyle=f;g.beginPath();g.ellipse(ex,CY,RX*r,R*r,0,0,TAU);g.fill()};
+ el(1,'#d9a03c');g.strokeStyle='rgba(120,70,15,.28)';g.lineWidth=1;for(let r=.97;r>.7;r-=.045){g.beginPath();g.ellipse(ex,CY,RX*r,R*r,0,0,TAU);g.stroke()}el(.68,'#efe3c8');el(.6,'#17403a');
+ if(state==='pull')strip(kind,Math.max(18,pull));
+ if(fallen){const f=fallen;f.t++;f.v+=.9;if(kind!==2)f.y+=f.v;g.save();const y=CY+LEN()*.5;
+  if(kind!==2){f.r+=calm?0:.03;g.translate(0,f.y);g.translate(X0,y);g.rotate(f.r);g.translate(-X0,-y);if(f.y<H)strip(kind,pull)}
+  else{const s=Math.max(0,1-f.t/18);if(s>0){g.translate(W/2,y);g.scale(s+.2,s+.2);g.translate(-W/2,-y);strip(2,LEN())}else{g.translate(W/2,CY+R*.35);g.strokeStyle='#f8d884';g.lineWidth=9;g.lineJoin='round';g.beginPath();for(let i=0;i<34;i++){const a=i*2.4,r=12+(i*7)%22;g.lineTo(Math.cos(a)*r,Math.sin(a)*r)}g.stroke();g.strokeStyle='rgba(120,70,15,.45)';g.lineWidth=1.5;g.stroke()}}g.restore()}
+ // 爪
+ if(state==='seek'){const nx=X0-RX+TW*.5,ny=CY;g.fillStyle='#e8b08c';g.beginPath();g.roundRect(nx-25,ny+4,50,H,[25,25,0,0]);g.fill();g.fillStyle='#fbdccb';g.beginPath();g.roundRect(nx-17,ny-3,34,42,[15,15,11,11]);g.fill();g.fillStyle='#fffaf0';g.beginPath();g.ellipse(nx,ny+5,16,8,0,Math.PI,TAU);g.fill()}
+ g.restore()}
+function loop(){if(!drag&&Math.abs(vel)>.0005){turn(vel);vel*=.94}draw();requestAnimationFrame(loop)}
+onresize=size;size();fresh();loop();
+</script><script src="../ad.js"></script></body></html>
